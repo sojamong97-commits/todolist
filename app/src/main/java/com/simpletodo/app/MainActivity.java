@@ -8,6 +8,7 @@ import android.app.AlertDialog;
 import android.app.Dialog;
 import android.app.TimePickerDialog;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Typeface;
@@ -240,8 +241,9 @@ public class MainActivity extends Activity {
         LinearLayout cell = Ui.vbox(this);
         cell.setGravity(Gravity.CENTER);
         FillBox box = new FillBox(this);
-        int[] cnt = store.counts(day);
-        box.set(cnt[0], cnt[1], day.isBefore(today));
+        Store.DayStat st = store.stat(day);
+        box.set(st);
+        int[] cnt = {st.done, st.total};
         cell.addView(box, Ui.lp(dp(28), dp(28)));
         cell.addView(dateLabel(day, today, 13, 12), Ui.topMargin(this, dp(24), dp(24), 4));
         cell.setContentDescription(Fmt.monthDay(day) + ", " + cnt[1] + "개 중 " + cnt[0] + "개 완료");
@@ -438,6 +440,8 @@ public class MainActivity extends Activity {
         row.addView(box, Ui.lp(dp(44), dp(44)));
 
         EditText et = Ui.input(this, "할 일 입력", 15);
+        Store.Category cat = store.category(catId);
+        if (cat != null) et.setBackgroundTintList(ColorStateList.valueOf(cat.color));
         et.setSingleLine(true);
         et.setImeOptions(EditorInfo.IME_ACTION_DONE);
         et.setText(draft);

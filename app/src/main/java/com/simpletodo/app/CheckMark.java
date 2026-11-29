@@ -55,11 +55,9 @@ public class CheckMark extends View {
             path.lineTo(rect.left + size * 0.75f, rect.top + size * 0.34f);
             cv.drawPath(path, paint);
         } else {
-            float sw = (dashed ? 1.5f : 2f) * d;
-            rect.inset(sw / 2, sw / 2);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(sw);
-            paint.setColor(dashed ? 0xFFCFCFCF : 0xFFB5B5B5);
+            // 체크 전: 연한 회색 상자 (입력칸·탭해서 추가는 더 연하게)
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(dashed ? 0xFFEDEFF1 : FillBox.EMPTY);
             cv.drawRoundRect(rect, r, r, paint);
         }
     }

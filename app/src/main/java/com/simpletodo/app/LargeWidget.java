@@ -71,10 +71,8 @@ public class LargeWidget extends AppWidgetProvider {
             text.setColor(Ui.GRAY);
             cv.drawText(Fmt.weekdayShort(i), cx, 12 * d, text);
 
-            int[] cnt = store.counts(day);
-            float frac = cnt[1] == 0 ? 0f : (float) cnt[0] / cnt[1];
             RectF box = new RectF(cx - 12 * d, 18 * d, cx + 12 * d, 42 * d);
-            FillBox.draw(cv, box, frac, cnt[1], day.isBefore(today), d, shape);
+            FillBox.draw(cv, box, store.stat(day), d, shape);
 
             String num = String.valueOf(day.getDayOfMonth());
             float cy = 54 * d;

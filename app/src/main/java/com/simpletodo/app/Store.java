@@ -317,6 +317,31 @@ public final class Store {
         return out;
     }
 
+    /** 하루 요약: 완료 수, 전체 수, 완료한 할 일의 카테고리 색 (카테고리 순서, 중복 없이) */
+    public static final class DayStat {
+        public int done;
+        public int total;
+        public int[] colors = new int[0];
+    }
+
+    public synchronized DayStat stat(LocalDate d) {
+        List<Item> items = itemsFor(d);
+        DayStat st = new DayStat();
+        st.total = items.size();
+        List<Integer> cols = new ArrayList<>();
+        for (Category c : categories) {
+            boolean any = false;
+            for (Item i : items) {
+                if (i.done && i.catId == c.id) any = true;
+            }
+            if (any) cols.add(c.color);
+        }
+        for (Item i : items) if (i.done) st.done++;
+        st.colors = new int[cols.size()];
+        for (int k = 0; k < cols.size(); k++) st.colors[k] = cols.get(k);
+        return st;
+    }
+
     /** {완료 수, 전체 수} */
     public int[] counts(LocalDate d) {
         List<Item> items = itemsFor(d);
