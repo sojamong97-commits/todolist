@@ -1,5 +1,8 @@
 package com.simpletodo.app;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Dialog;
@@ -15,8 +18,11 @@ import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.view.animation.DecelerateInterpolator;
+import android.view.animation.PathInterpolator;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
@@ -40,6 +46,14 @@ public class MainActivity extends Activity {
     private LinearLayout content;
     private long addingCat = -1;
     private String draft = "";
+
+    // 달력 (주/월 전환 애니메이션용)
+    private static final int ROW_DP = 60;
+    private FrameLayout calBox;
+    private LinearLayout calGrid;
+    private TextView calTitle;
+    private TextView modeBtn;
+    private boolean animating;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -92,8 +106,7 @@ public class MainActivity extends Activity {
         LocalDate today = LocalDate.now();
         buildHeader(today);
         buildCalendarBar();
-        if (monthMode) buildMonthGrid(today);
-        else buildWeekStrip(today);
+        buildCalendar(today);
         List<Store.Item> items = store.itemsFor(selected);
         for (Store.Category c : new ArrayList<>(store.categories)) buildSection(c, items);
         buildFooter();
@@ -129,40 +142,31 @@ public class MainActivity extends Activity {
         content.addView(row, Ui.lp(Ui.MATCH, Ui.WRAP));
     }
 
-    private void buildCalendarBar() {
-        LinearLayout row = Ui.hbox(this);
-        String title = monthMode
+    private String calendarTitle() {
+        return monthMode
                 ? viewMonth.getYear() + "년 " + viewMonth.getMonthValue() + "월"
                 : selected.getYear() + "년 " + Fmt.weekTitle(selected);
-        TextView t = Ui.text(this, title, 17, true, Ui.BLACK);
-        t.setSingleLine(true);
-        row.addView(t, Ui.weight(1));
+    }
 
-        TextView mode = Ui.pill(this, monthMode ? "주" : "월", false);
-        mode.setContentDescription(monthMode ? "주간 보기로 바꾸기" : "월간 보기로 바꾸기");
-        mode.setOnClickListener(v -> {
-            monthMode = !monthMode;
-            viewMonth = selected.withDayOfMonth(1);
-            render();
-        });
-        row.addView(mode, Ui.lp(Ui.WRAP, dp(40)));
+    private void buildCalendarBar() {
+        LinearLayout row = Ui.hbox(this);
+        calTitle = Ui.text(this, calendarTitle(), 17, true, Ui.BLACK);
+        calTitle.setSingleLine(true);
+        row.addView(calTitle, Ui.weight(1));
+
+        modeBtn = Ui.pill(this, monthMode ? "주" : "월", false);
+        modeBtn.setContentDescription(monthMode ? "주간 보기로 바꾸기" : "월간 보기로 바꾸기");
+        modeBtn.setOnClickListener(v -> toggleMode());
+        row.addView(modeBtn, Ui.lp(Ui.WRAP, dp(40)));
 
         ImageView prev = Ui.circleIcon(this, R.drawable.ic_left, monthMode ? "이전 달" : "이전 주");
-        prev.setOnClickListener(v -> {
-            if (monthMode) viewMonth = viewMonth.minusMonths(1);
-            else selected = selected.minusWeeks(1);
-            render();
-        });
+        prev.setOnClickListener(v -> shift(-1));
         LinearLayout.LayoutParams pl = Ui.lp(dp(40), dp(40));
         pl.leftMargin = dp(6);
         row.addView(prev, pl);
 
         ImageView next = Ui.circleIcon(this, R.drawable.ic_right, monthMode ? "다음 달" : "다음 주");
-        next.setOnClickListener(v -> {
-            if (monthMode) viewMonth = viewMonth.plusMonths(1);
-            else selected = selected.plusWeeks(1);
-            render();
-        });
+        next.setOnClickListener(v -> shift(1));
         LinearLayout.LayoutParams nl = Ui.lp(dp(40), dp(40));
         nl.leftMargin = dp(6);
         row.addView(next, nl);
@@ -170,8 +174,11 @@ public class MainActivity extends Activity {
         content.addView(row, Ui.topMargin(this, Ui.MATCH, Ui.WRAP, 20));
     }
 
-    /** 홈 안에서 펼쳐지는 월 달력 */
-    private void buildMonthGrid(LocalDate today) {
+    /**
+     * 요일 머리 + 날짜 칸. 주간은 한 줄, 월간은 여러 줄.
+     * 모든 줄 높이가 같아서 주/월 전환 때 높이만 늘이고 줄이면 된다.
+     */
+    private void buildCalendar(LocalDate today) {
         LinearLayout wk = Ui.hbox(this);
         for (int i = 0; i < 7; i++) {
             TextView t = Ui.text(this, Fmt.weekdayShort(i), 12, false, Ui.GRAY);
@@ -180,37 +187,73 @@ public class MainActivity extends Activity {
         }
         content.addView(wk, Ui.topMargin(this, Ui.MATCH, Ui.WRAP, 12));
 
-        int days = viewMonth.lengthOfMonth();
-        int offset = viewMonth.getDayOfWeek().getValue() - 1;
+        int rowH = dp(ROW_DP);
+        List<LocalDate[]> rows = new ArrayList<>();
+        if (monthMode) {
+            rows.addAll(monthRows(viewMonth));
+        } else {
+            LocalDate monday = selected.with(DayOfWeek.MONDAY);
+            LocalDate[] week = new LocalDate[7];
+            for (int i = 0; i < 7; i++) week[i] = monday.plusDays(i);
+            rows.add(week);
+        }
+
+        calGrid = Ui.vbox(this);
+        for (LocalDate[] week : rows) {
+            LinearLayout row = Ui.hbox(this);
+            for (LocalDate day : week) {
+                if (day == null) row.addView(new View(this), new LinearLayout.LayoutParams(0, rowH, 1f));
+                else row.addView(dayCell(day, today), new LinearLayout.LayoutParams(0, rowH, 1f));
+            }
+            calGrid.addView(row, Ui.lp(Ui.MATCH, rowH));
+        }
+        int full = rows.size() * rowH;
+        calBox = new FrameLayout(this);
+        calBox.addView(calGrid, new FrameLayout.LayoutParams(Ui.MATCH, full));
+        content.addView(calBox, Ui.topMargin(this, Ui.MATCH, full, 4));
+    }
+
+    /** 그 달의 주 목록 (월요일 시작, 그 달이 아닌 칸은 null) */
+    private static List<LocalDate[]> monthRows(LocalDate month) {
+        List<LocalDate[]> out = new ArrayList<>();
+        int days = month.lengthOfMonth();
+        int offset = month.getDayOfWeek().getValue() - 1;
         int rows = (int) Math.ceil((offset + days) / 7.0);
         for (int r = 0; r < rows; r++) {
-            LinearLayout row = Ui.hbox(this);
+            LocalDate[] week = new LocalDate[7];
             for (int c = 0; c < 7; c++) {
                 int dayNum = r * 7 + c - offset + 1;
-                if (dayNum < 1 || dayNum > days) {
-                    row.addView(new View(this), new LinearLayout.LayoutParams(0, dp(60), 1f));
-                    continue;
-                }
-                final LocalDate day = viewMonth.withDayOfMonth(dayNum);
-                LinearLayout cell = Ui.vbox(this);
-                cell.setGravity(Gravity.CENTER);
-                FillBox box = new FillBox(this);
-                int[] cnt = store.counts(day);
-                box.set(cnt[0], cnt[1], day.isBefore(today));
-                cell.addView(box, Ui.lp(dp(26), dp(26)));
-                TextView num = dateLabel(day, today, 12, 11);
-                cell.addView(num, Ui.topMargin(this, dp(22), dp(22), 4));
-                cell.setContentDescription(Fmt.monthDay(day) + ", " + cnt[1] + "개 중 " + cnt[0] + "개 완료");
-                cell.setOnClickListener(v -> {
-                    selected = day;
-                    addingCat = -1;
-                    render();
-                });
-                Ui.ripple(cell);
-                row.addView(cell, new LinearLayout.LayoutParams(0, dp(60), 1f));
+                week[c] = (dayNum < 1 || dayNum > days) ? null : month.withDayOfMonth(dayNum);
             }
-            content.addView(row, Ui.lp(Ui.MATCH, Ui.WRAP));
+            out.add(week);
         }
+        return out;
+    }
+
+    /** 그 날짜가 월 달력의 몇 번째 줄인지 */
+    private static int rowIndex(LocalDate day, LocalDate month) {
+        int offset = month.getDayOfWeek().getValue() - 1;
+        return (offset + day.getDayOfMonth() - 1) / 7;
+    }
+
+    private View dayCell(LocalDate day, LocalDate today) {
+        LinearLayout cell = Ui.vbox(this);
+        cell.setGravity(Gravity.CENTER);
+        FillBox box = new FillBox(this);
+        int[] cnt = store.counts(day);
+        box.set(cnt[0], cnt[1], day.isBefore(today));
+        cell.addView(box, Ui.lp(dp(28), dp(28)));
+        cell.addView(dateLabel(day, today, 13, 12), Ui.topMargin(this, dp(24), dp(24), 4));
+        cell.setContentDescription(Fmt.monthDay(day) + ", " + cnt[1] + "개 중 " + cnt[0] + "개 완료");
+        cell.setOnClickListener(v -> {
+            if (animating) return;
+            selected = day;
+            if (!monthMode) viewMonth = day.withDayOfMonth(1);
+            addingCat = -1;
+            render();
+        });
+        Ui.ripple(cell);
+        return cell;
     }
 
     /** 날짜 숫자: 선택한 날은 검은 원, 오늘은 테두리 원 */
@@ -228,36 +271,78 @@ public class MainActivity extends Activity {
         return num;
     }
 
-    private void buildWeekStrip(LocalDate today) {
-        LinearLayout row = Ui.hbox(this);
-        LocalDate monday = selected.with(DayOfWeek.MONDAY);
-        for (int i = 0; i < 7; i++) {
-            final LocalDate day = monday.plusDays(i);
-            LinearLayout col = Ui.vbox(this);
-            col.setGravity(Gravity.CENTER_HORIZONTAL);
-            col.setPadding(0, dp(4), 0, dp(4));
+    // ---------------- 주/월 전환 애니메이션 ----------------
 
-            col.addView(Ui.text(this, Fmt.weekdayShort(i), 12, false, Ui.GRAY));
-
-            FillBox box = new FillBox(this);
-            int[] c = store.counts(day);
-            box.set(c[0], c[1], day.isBefore(today));
-            col.addView(box, Ui.topMargin(this, dp(30), dp(30), 6));
-
-            TextView num = dateLabel(day, today, 14, 14);
-            col.addView(num, Ui.topMargin(this, dp(28), dp(28), 6));
-
-            col.setContentDescription(Fmt.monthDay(day) + ", " + c[1] + "개 중 " + c[0] + "개 완료");
-            col.setOnClickListener(v -> {
-                selected = day;
-                viewMonth = day.withDayOfMonth(1);
-                addingCat = -1;
+    private void toggleMode() {
+        if (animating) return;
+        int rowH = dp(ROW_DP);
+        if (!monthMode) {
+            // 주 → 월: 선택한 주가 제자리에 있고, 달력이 아래로 펼쳐지며 위쪽 주들이 내려온다
+            monthMode = true;
+            viewMonth = selected.withDayOfMonth(1);
+            render();
+            int rows = calGrid.getChildCount();
+            int k = rowIndex(selected, viewMonth);
+            animateCalendar(rowH, rows * rowH, -k * rowH, 0f, null);
+        } else {
+            // 월 → 주: 선택한 주 쪽으로 접히면서 아래 목록이 따라 올라온다
+            int rows = calGrid.getChildCount();
+            boolean sameMonth = selected.withDayOfMonth(1).equals(viewMonth);
+            int k = sameMonth ? rowIndex(selected, viewMonth) : 0;
+            monthMode = false;
+            calTitle.setText(calendarTitle());
+            modeBtn.setText("월");
+            animateCalendar(rows * rowH, rowH, 0f, -k * rowH, () -> {
+                viewMonth = selected.withDayOfMonth(1);
                 render();
             });
-            Ui.ripple(col);
-            row.addView(col, Ui.weight(1));
         }
-        content.addView(row, Ui.topMargin(this, Ui.MATCH, Ui.WRAP, 10));
+    }
+
+    private void animateCalendar(int fromH, int toH, float fromY, float toY, Runnable onEnd) {
+        final View box = calBox;
+        final View grid = calGrid;
+        animating = true;
+        setHeight(box, fromH);
+        grid.setTranslationY(fromY);
+        ValueAnimator a = ValueAnimator.ofFloat(0f, 1f);
+        a.setDuration(360);
+        a.setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f));
+        a.addUpdateListener(an -> {
+            float t = (float) an.getAnimatedValue();
+            setHeight(box, Math.round(fromH + (toH - fromH) * t));
+            grid.setTranslationY(fromY + (toY - fromY) * t);
+        });
+        a.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                animating = false;
+                if (onEnd != null) onEnd.run();
+            }
+        });
+        a.start();
+    }
+
+    private static void setHeight(View v, int h) {
+        ViewGroup.LayoutParams lp = v.getLayoutParams();
+        lp.height = h;
+        v.setLayoutParams(lp);
+    }
+
+    /** 이전/다음 주(달): 달력이 옆으로 살짝 밀려 들어온다 */
+    private void shift(int dir) {
+        if (animating) return;
+        if (monthMode) viewMonth = viewMonth.plusMonths(dir);
+        else selected = selected.plusWeeks(dir);
+        render();
+        calGrid.setTranslationX(dir * dp(36));
+        calGrid.setAlpha(0f);
+        calGrid.animate()
+                .translationX(0f)
+                .alpha(1f)
+                .setDuration(220)
+                .setInterpolator(new DecelerateInterpolator())
+                .start();
     }
 
     private void buildSection(Store.Category cat, List<Store.Item> all) {
