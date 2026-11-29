@@ -8,6 +8,7 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.os.Bundle;
 import android.widget.RemoteViews;
 
 import java.time.DayOfWeek;
@@ -20,14 +21,18 @@ public class LargeWidget extends AppWidgetProvider {
     @Override
     public void onUpdate(Context context, AppWidgetManager manager, int[] ids) {
         for (int id : ids) update(context, manager, id);
-        manager.notifyAppWidgetViewDataChanged(ids, R.id.w_list);
         Widgets.scheduleMidnight(context);
+    }
+
+    @Override
+    public void onAppWidgetOptionsChanged(Context context, AppWidgetManager manager, int id, Bundle newOptions) {
+        update(context, manager, id);
     }
 
     static void update(Context c, AppWidgetManager m, int id) {
         Store store = Store.get(c);
         LocalDate today = LocalDate.now();
-        List<Store.Item> items = store.itemsFor(today);
+        List<Store.Item> items = Widgets.today(c);
         int done = Widgets.doneCount(items);
 
         RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_large);
@@ -45,7 +50,8 @@ public class LargeWidget extends AppWidgetProvider {
         v.setImageViewBitmap(R.id.wl_week, weekBitmap(c, store, today));
         v.setOnClickPendingIntent(R.id.wl_header, Widgets.openApp(c));
         v.setOnClickPendingIntent(R.id.wl_week, Widgets.openApp(c));
-        Widgets.bindList(c, v, id);
+        // 머리·이번 주 칸·구분선 등 위쪽 고정 영역 약 151dp를 뺀 높이만큼 줄을 채움
+        Widgets.fillRows(c, v, items, Widgets.capacity(m, id, 151, 5));
         m.updateAppWidget(id, v);
     }
 
