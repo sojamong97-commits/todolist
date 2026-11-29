@@ -1,0 +1,415 @@
+package com.simpletodo.app;
+
+import android.content.Context;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * 앱 데이터 전체를 JSON 파일 하나에 저장한다.
+ * 카테고리, 할 일, 루틴(반복), 디데이.
+ */
+public final class Store {
+
+    public static final class Category {
+        public long id;
+        public String name;
+    }
+
+    public static final class Todo {
+        public long id;
+        public long catId;
+        public String title;
+        public String date;      // yyyy-MM-dd
+        public String time = ""; // HH:mm 또는 빈 문자열
+        public boolean done;
+    }
+
+    public static final class Routine {
+        public long id;
+        public long catId;
+        public String title;
+        public String start = "";  // yyyy-MM-dd
+        public String end = "";    // 빈 문자열이면 종료 없음
+        public int days = 127;     // 월=1, 화=2, 수=4 ... 일=64
+        public String time = "";
+        public String memo = "";
+        public boolean manual;     // true면 홈에서 탭해야 그날 할 일로 추가됨
+    }
+
+    public static final class Dday {
+        public long id;
+        public String title;
+        public String date;
+    }
+
+    /** 특정 날짜에 보여줄 항목 (할 일 또는 그날의 루틴) */
+    public static final class Item {
+        public String key;     // "t:<id>" 또는 "r:<routineId>|<date>"
+        public long catId;
+        public String title;
+        public String time;
+        public boolean done;
+        public boolean routine;
+        public long refId;
+    }
+
+    private static Store instance;
+
+    private final Context app;
+    private final File file;
+    private long nextId = 1;
+
+    public final List<Category> categories = new ArrayList<>();
+    public final List<Todo> todos = new ArrayList<>();
+    public final List<Routine> routines = new ArrayList<>();
+    public final List<Dday> ddays = new ArrayList<>();
+    public final Set<String> routineDone = new HashSet<>();
+    public final Set<String> routineAdded = new HashSet<>();
+    public final Set<String> routineSkipped = new HashSet<>();
+
+    public static synchronized Store get(Context c) {
+        if (instance == null) instance = new Store(c.getApplicationContext());
+        return instance;
+    }
+
+    private Store(Context c) {
+        app = c;
+        file = new File(c.getFilesDir(), "data.json");
+        load();
+    }
+
+    // ---------- 저장 / 불러오기 ----------
+
+    private void seed() {
+        categories.clear();
+        String[] names = {"일상", "일정", "공부"};
+        for (String n : names) {
+            Category cat = new Category();
+            cat.id = newId();
+            cat.name = n;
+            categories.add(cat);
+        }
+    }
+
+    private synchronized void load() {
+        if (!file.exists()) {
+            seed();
+            return;
+        }
+        try {
+            String json = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+            JSONObject o = new JSONObject(json);
+            nextId = o.optLong("nextId", 1);
+
+            JSONArray a = o.optJSONArray("categories");
+            if (a != null) for (int i = 0; i < a.length(); i++) {
+                JSONObject j = a.getJSONObject(i);
+                Category c = new Category();
+                c.id = j.getLong("id");
+                c.name = j.optString("name", "카테고리");
+                categories.add(c);
+            }
+            a = o.optJSONArray("todos");
+            if (a != null) for (int i = 0; i < a.length(); i++) {
+                JSONObject j = a.getJSONObject(i);
+                Todo t = new Todo();
+                t.id = j.getLong("id");
+                t.catId = j.optLong("catId");
+                t.title = j.optString("title", "");
+                t.date = j.optString("date", "");
+                t.time = j.optString("time", "");
+                t.done = j.optBoolean("done", false);
+                todos.add(t);
+            }
+            a = o.optJSONArray("routines");
+            if (a != null) for (int i = 0; i < a.length(); i++) {
+                JSONObject j = a.getJSONObject(i);
+                Routine r = new Routine();
+                r.id = j.getLong("id");
+                r.catId = j.optLong("catId");
+                r.title = j.optString("title", "");
+                r.start = j.optString("start", "");
+                r.end = j.optString("end", "");
+                r.days = j.optInt("days", 127);
+                r.time = j.optString("time", "");
+                r.memo = j.optString("memo", "");
+                r.manual = j.optBoolean("manual", false);
+                routines.add(r);
+            }
+            a = o.optJSONArray("ddays");
+            if (a != null) for (int i = 0; i < a.length(); i++) {
+                JSONObject j = a.getJSONObject(i);
+                Dday d = new Dday();
+                d.id = j.getLong("id");
+                d.title = j.optString("title", "");
+                d.date = j.optString("date", "");
+                ddays.add(d);
+            }
+            readSet(o.optJSONArray("routineDone"), routineDone);
+            readSet(o.optJSONArray("routineAdded"), routineAdded);
+            readSet(o.optJSONArray("routineSkipped"), routineSkipped);
+            if (categories.isEmpty()) seed();
+        } catch (Exception e) {
+            categories.clear();
+            todos.clear();
+            routines.clear();
+            ddays.clear();
+            seed();
+        }
+    }
+
+    private static void readSet(JSONArray a, Set<String> out) throws Exception {
+        if (a == null) return;
+        for (int i = 0; i < a.length(); i++) out.add(a.getString(i));
+    }
+
+    public synchronized void save() {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("nextId", nextId);
+            JSONArray a = new JSONArray();
+            for (Category c : categories) {
+                JSONObject j = new JSONObject();
+                j.put("id", c.id);
+                j.put("name", c.name);
+                a.put(j);
+            }
+            o.put("categories", a);
+            a = new JSONArray();
+            for (Todo t : todos) {
+                JSONObject j = new JSONObject();
+                j.put("id", t.id);
+                j.put("catId", t.catId);
+                j.put("title", t.title);
+                j.put("date", t.date);
+                j.put("time", t.time);
+                j.put("done", t.done);
+                a.put(j);
+            }
+            o.put("todos", a);
+            a = new JSONArray();
+            for (Routine r : routines) {
+                JSONObject j = new JSONObject();
+                j.put("id", r.id);
+                j.put("catId", r.catId);
+                j.put("title", r.title);
+                j.put("start", r.start);
+                j.put("end", r.end);
+                j.put("days", r.days);
+                j.put("time", r.time);
+                j.put("memo", r.memo);
+                j.put("manual", r.manual);
+                a.put(j);
+            }
+            o.put("routines", a);
+            a = new JSONArray();
+            for (Dday d : ddays) {
+                JSONObject j = new JSONObject();
+                j.put("id", d.id);
+                j.put("title", d.title);
+                j.put("date", d.date);
+                a.put(j);
+            }
+            o.put("ddays", a);
+            o.put("routineDone", new JSONArray(routineDone));
+            o.put("routineAdded", new JSONArray(routineAdded));
+            o.put("routineSkipped", new JSONArray(routineSkipped));
+
+            File tmp = new File(file.getPath() + ".tmp");
+            Files.write(tmp.toPath(), o.toString().getBytes(StandardCharsets.UTF_8));
+            if (!tmp.renameTo(file)) {
+                Files.write(file.toPath(), o.toString().getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (Exception ignored) {
+        }
+        Widgets.updateAll(app);
+    }
+
+    public synchronized long newId() {
+        return nextId++;
+    }
+
+    // ---------- 조회 ----------
+
+    public static int dayBit(LocalDate d) {
+        return 1 << (d.getDayOfWeek().getValue() - 1);
+    }
+
+    public static boolean isActive(Routine r, LocalDate d) {
+        String ds = d.toString();
+        if (!r.start.isEmpty() && ds.compareTo(r.start) < 0) return false;
+        if (!r.end.isEmpty() && ds.compareTo(r.end) > 0) return false;
+        return (r.days & dayBit(d)) != 0;
+    }
+
+    public synchronized List<Item> itemsFor(LocalDate d) {
+        String ds = d.toString();
+        List<Item> out = new ArrayList<>();
+        for (Routine r : routines) {
+            if (!isActive(r, d)) continue;
+            String k = r.id + "|" + ds;
+            if (routineSkipped.contains(k)) continue;
+            if (r.manual && !routineAdded.contains(k)) continue;
+            Item it = new Item();
+            it.key = "r:" + k;
+            it.catId = r.catId;
+            it.title = r.title;
+            it.time = r.time;
+            it.done = routineDone.contains(k);
+            it.routine = true;
+            it.refId = r.id;
+            out.add(it);
+        }
+        for (Todo t : todos) {
+            if (!ds.equals(t.date)) continue;
+            Item it = new Item();
+            it.key = "t:" + t.id;
+            it.catId = t.catId;
+            it.title = t.title;
+            it.time = t.time;
+            it.done = t.done;
+            it.routine = false;
+            it.refId = t.id;
+            out.add(it);
+        }
+        // 시간이 있는 항목은 시간순, 없는 항목은 뒤에 추가한 순서대로
+        Collections.sort(out, (x, y) -> sortKey(x).compareTo(sortKey(y)));
+        return out;
+    }
+
+    private static String sortKey(Item i) {
+        return (i.time == null || i.time.isEmpty()) ? "99:99" : i.time;
+    }
+
+    /** 수동 루틴 중 그날 아직 추가하지 않은 것 */
+    public synchronized List<Routine> manualSuggestions(LocalDate d, long catId) {
+        String ds = d.toString();
+        List<Routine> out = new ArrayList<>();
+        for (Routine r : routines) {
+            if (!r.manual || r.catId != catId || !isActive(r, d)) continue;
+            String k = r.id + "|" + ds;
+            if (routineAdded.contains(k) || routineSkipped.contains(k)) continue;
+            out.add(r);
+        }
+        return out;
+    }
+
+    /** {완료 수, 전체 수} */
+    public int[] counts(LocalDate d) {
+        List<Item> items = itemsFor(d);
+        int done = 0;
+        for (Item i : items) if (i.done) done++;
+        return new int[]{done, items.size()};
+    }
+
+    public synchronized Category category(long id) {
+        for (Category c : categories) if (c.id == id) return c;
+        return null;
+    }
+
+    public synchronized Todo todo(long id) {
+        for (Todo t : todos) if (t.id == id) return t;
+        return null;
+    }
+
+    public synchronized Routine routine(long id) {
+        for (Routine r : routines) if (r.id == id) return r;
+        return null;
+    }
+
+    /** 오늘 이후 가장 가까운 디데이 (없으면 null) */
+    public synchronized Dday nextDday(LocalDate today) {
+        Dday best = null;
+        String ts = today.toString();
+        for (Dday d : ddays) {
+            if (d.date.compareTo(ts) < 0) continue;
+            if (best == null || d.date.compareTo(best.date) < 0) best = d;
+        }
+        return best;
+    }
+
+    // ---------- 변경 ----------
+
+    public synchronized void toggle(String key) {
+        if (key.startsWith("t:")) {
+            try {
+                Todo t = todo(Long.parseLong(key.substring(2)));
+                if (t != null) t.done = !t.done;
+            } catch (NumberFormatException ignored) {
+            }
+        } else if (key.startsWith("r:")) {
+            String k = key.substring(2);
+            if (!routineDone.remove(k)) routineDone.add(k);
+        }
+        save();
+    }
+
+    public synchronized Todo addTodo(long catId, String title, LocalDate date) {
+        Todo t = new Todo();
+        t.id = newId();
+        t.catId = catId;
+        t.title = title;
+        t.date = date.toString();
+        todos.add(t);
+        save();
+        return t;
+    }
+
+    public synchronized void deleteTodo(long id) {
+        Todo t = todo(id);
+        if (t != null) todos.remove(t);
+        save();
+    }
+
+    public synchronized void addManualRoutine(long routineId, LocalDate d) {
+        routineAdded.add(routineId + "|" + d);
+        save();
+    }
+
+    public synchronized void skipRoutine(long routineId, LocalDate d) {
+        String k = routineId + "|" + d;
+        routineSkipped.add(k);
+        routineAdded.remove(k);
+        routineDone.remove(k);
+        save();
+    }
+
+    public synchronized void deleteRoutine(long id) {
+        Routine r = routine(id);
+        if (r != null) routines.remove(r);
+        String prefix = id + "|";
+        routineDone.removeIf(s -> s.startsWith(prefix));
+        routineAdded.removeIf(s -> s.startsWith(prefix));
+        routineSkipped.removeIf(s -> s.startsWith(prefix));
+        save();
+    }
+
+    public synchronized void deleteCategory(long id) {
+        Category c = category(id);
+        if (c == null || categories.size() <= 1) return;
+        categories.remove(c);
+        todos.removeIf(t -> t.catId == id);
+        List<Long> gone = new ArrayList<>();
+        for (Routine r : routines) if (r.catId == id) gone.add(r.id);
+        for (Long rid : gone) {
+            Routine r = routine(rid);
+            if (r != null) routines.remove(r);
+            String prefix = rid + "|";
+            routineDone.removeIf(s -> s.startsWith(prefix));
+            routineAdded.removeIf(s -> s.startsWith(prefix));
+            routineSkipped.removeIf(s -> s.startsWith(prefix));
+        }
+        save();
+    }
+}
