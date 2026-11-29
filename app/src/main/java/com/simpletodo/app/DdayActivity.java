@@ -26,7 +26,7 @@ public class DdayActivity extends Activity {
         super.onCreate(savedInstanceState);
         store = Store.get(this);
         LinearLayout root = Ui.screen(this);
-        root.addView(Ui.topBar(this, "디데이 관리", "추가", () -> edit(null)));
+        root.addView(Ui.topBar(this, "디데이 관리", null, null));
         ScrollView sv = new ScrollView(this);
         body = Ui.vbox(this);
         int p = Ui.dp(this, 20);
@@ -40,10 +40,14 @@ public class DdayActivity extends Activity {
     private void render() {
         body.removeAllViews();
         if (store.ddays.isEmpty()) {
-            TextView t = Ui.text(this, "등록한 디데이가 없어요.\n시험, 여행, 기념일을 추가해 보세요.", 14, false, Ui.GRAY);
+            TextView t = Ui.text(this, "디데이를 추가하면 중요한 날까지 남은 날을 셀 수 있습니다.\n오늘 이후 가장 가까운 디데이가 홈에서 보여집니다.", 13, false, Ui.GRAY);
             t.setGravity(Gravity.CENTER);
             t.setLineSpacing(0, 1.3f);
-            body.addView(t, Ui.topMargin(this, Ui.MATCH, Ui.WRAP, 80));
+            body.addView(t, Ui.topMargin(this, Ui.MATCH, Ui.WRAP, 160));
+            LinearLayout center = Ui.hbox(this);
+            center.setGravity(Gravity.CENTER);
+            center.addView(addButton(), Ui.lp(Ui.WRAP, Ui.dp(this, 44)));
+            body.addView(center, Ui.topMargin(this, Ui.MATCH, Ui.WRAP, 18));
             return;
         }
         LocalDate today = LocalDate.now();
@@ -74,6 +78,16 @@ public class DdayActivity extends Activity {
             l.bottomMargin = Ui.dp(this, 10);
             body.addView(card, l);
         }
+        LinearLayout center = Ui.hbox(this);
+        center.setGravity(Gravity.CENTER);
+        center.addView(addButton(), Ui.lp(Ui.WRAP, Ui.dp(this, 44)));
+        body.addView(center, Ui.topMargin(this, Ui.MATCH, Ui.WRAP, 8));
+    }
+
+    private TextView addButton() {
+        TextView b = Ui.pill(this, "+ 디데이 추가하기", false);
+        b.setOnClickListener(v -> edit(null));
+        return b;
     }
 
     private void options(Store.Dday d) {

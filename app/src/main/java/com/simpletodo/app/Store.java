@@ -24,7 +24,15 @@ public final class Store {
     public static final class Category {
         public long id;
         public String name;
+        public int color = PALETTE[0];
     }
+
+    /** 기본 색상 (밝은 회색 바탕 위에서도 글자가 잘 보이는 진한 색) */
+    public static final int[] PALETTE = {
+            0xFF111111, 0xFF6B6B6B, 0xFFC0392B, 0xFFB34700,
+            0xFF8A6A00, 0xFF2E7D32, 0xFF00796B, 0xFF1565C0,
+            0xFF3949AB, 0xFF7B1FA2, 0xFFC2185B, 0xFF6D4C41
+    };
 
     public static final class Todo {
         public long id;
@@ -94,10 +102,12 @@ public final class Store {
     private void seed() {
         categories.clear();
         String[] names = {"일상", "일정", "공부"};
-        for (String n : names) {
+        int[] colors = {PALETTE[0], PALETTE[7], PALETTE[5]};
+        for (int i = 0; i < names.length; i++) {
             Category cat = new Category();
             cat.id = newId();
-            cat.name = n;
+            cat.name = names[i];
+            cat.color = colors[i];
             categories.add(cat);
         }
     }
@@ -118,6 +128,7 @@ public final class Store {
                 Category c = new Category();
                 c.id = j.getLong("id");
                 c.name = j.optString("name", "카테고리");
+                c.color = j.optInt("color", PALETTE[0]);
                 categories.add(c);
             }
             a = o.optJSONArray("todos");
@@ -183,6 +194,7 @@ public final class Store {
                 JSONObject j = new JSONObject();
                 j.put("id", c.id);
                 j.put("name", c.name);
+                j.put("color", c.color);
                 a.put(j);
             }
             o.put("categories", a);
@@ -318,6 +330,21 @@ public final class Store {
         return null;
     }
 
+    public synchronized int colorOf(long catId) {
+        Category c = category(catId);
+        return c == null ? PALETTE[0] : c.color;
+    }
+
+    /** 새 카테고리에 줄 색: 아직 안 쓴 기본 색 중 첫 번째 */
+    public synchronized int nextColor() {
+        for (int col : PALETTE) {
+            boolean used = false;
+            for (Category c : categories) if (c.color == col) used = true;
+            if (!used) return col;
+        }
+        return PALETTE[categories.size() % PALETTE.length];
+    }
+
     public synchronized Todo todo(long id) {
         for (Todo t : todos) if (t.id == id) return t;
         return null;
@@ -385,8 +412,26 @@ public final class Store {
         save();
     }
 
-    public synchronized void deleteRoutine(long id) {
+    /**
+     * 루틴 삭제. keepCompleted가 true면 지금까지 완료한 날은
+     * 일반 할 일(완료됨)로 바꿔서 기록을 남긴다.
+     */
+    public synchronized void deleteRoutine(long id, boolean keepCompleted) {
         Routine r = routine(id);
+        if (r != null && keepCompleted) {
+            String pre = id + "|";
+            for (String k : routineDone) {
+                if (!k.startsWith(pre)) continue;
+                Todo t = new Todo();
+                t.id = newId();
+                t.catId = r.catId;
+                t.title = r.title;
+                t.date = k.substring(pre.length());
+                t.time = r.time;
+                t.done = true;
+                todos.add(t);
+            }
+        }
         if (r != null) routines.remove(r);
         String prefix = id + "|";
         routineDone.removeIf(s -> s.startsWith(prefix));

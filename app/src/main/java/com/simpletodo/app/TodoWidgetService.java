@@ -2,6 +2,7 @@ package com.simpletodo.app;
 
 import android.content.Context;
 import android.content.Intent;
+import android.view.View;
 import android.widget.RemoteViews;
 import android.widget.RemoteViewsService;
 
@@ -55,7 +56,10 @@ public class TodoWidgetService extends RemoteViewsService {
             Store.Item it = items.get(position);
             r.setTextViewText(R.id.wi_title, it.title);
             r.setTextViewText(R.id.wi_time, it.time == null ? "" : it.time);
-            r.setImageViewResource(R.id.wi_box, it.done ? R.drawable.ic_box_done : R.drawable.ic_box_empty);
+            r.setViewVisibility(R.id.wi_box, it.done ? View.GONE : View.VISIBLE);
+            r.setViewVisibility(R.id.wi_fill, it.done ? View.VISIBLE : View.GONE);
+            r.setViewVisibility(R.id.wi_check, it.done ? View.VISIBLE : View.GONE);
+            if (it.done) r.setInt(R.id.wi_fill, "setColorFilter", Store.get(context).colorOf(it.catId));
             r.setTextColor(R.id.wi_title, it.done ? Ui.MUTED : Ui.BLACK);
             Intent fill = new Intent();
             fill.putExtra(WidgetActionReceiver.EXTRA_KEY, it.key);

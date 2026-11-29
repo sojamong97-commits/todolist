@@ -51,13 +51,15 @@ public class RoutineEditActivity extends Activity {
             days = editing.days;
             time = editing.time;
         } else {
-            catId = store.categories.isEmpty() ? 0 : store.categories.get(0).id;
+            long want = getIntent().getLongExtra("catId", -1);
+            catId = store.category(want) != null ? want
+                    : (store.categories.isEmpty() ? 0 : store.categories.get(0).id);
             start = LocalDate.now();
-            end = null;
+            end = start.plusYears(1);
         }
 
         LinearLayout root = Ui.screen(this);
-        root.addView(Ui.topBar(this, editing == null ? "루틴 추가" : "루틴 수정", "확인", this::save));
+        root.addView(Ui.topBar(this, "루틴", "확인", this::save));
 
         ScrollView sv = new ScrollView(this);
         LinearLayout body = Ui.vbox(this);
@@ -128,19 +130,12 @@ public class RoutineEditActivity extends Activity {
 
         // 삭제
         if (editing != null) {
-            TextView del = Ui.text(this, "루틴 삭제", 15, false, Ui.GRAY);
+            TextView del = Ui.text(this, "삭제", 15, true, 0xFFC0392B);
             del.setGravity(Gravity.CENTER);
-            del.setMinHeight(dp(48));
+            del.setBackground(Ui.shape(Ui.LIGHT, dp(20), 0, 0));
             Ui.ripple(del);
-            del.setOnClickListener(v -> new AlertDialog.Builder(this)
-                    .setMessage("이 루틴과 지금까지의 체크 기록을 삭제할까요?")
-                    .setPositiveButton("삭제", (d, w) -> {
-                        store.deleteRoutine(editing.id);
-                        finish();
-                    })
-                    .setNegativeButton("취소", null)
-                    .show());
-            body.addView(del, Ui.topMargin(this, Ui.MATCH, Ui.WRAP, 24));
+            del.setOnClickListener(v -> askDelete());
+            body.addView(del, Ui.topMargin(this, Ui.MATCH, dp(52), 16));
         }
 
         setContentView(root);
@@ -148,6 +143,30 @@ public class RoutineEditActivity extends Activity {
 
     private int dp(float v) {
         return Ui.dp(this, v);
+    }
+
+    private void askDelete() {
+        String[] opts = {"모두 삭제하기", "미완료 할 일만 삭제하기", "취소"};
+        new AlertDialog.Builder(this)
+                .setTitle("루틴을 삭제합니다. 루틴을 통해 작성했던 할 일도 삭제하시겠습니까?")
+                .setItems(opts, (d, w) -> {
+                    if (w == 0) {
+                        new AlertDialog.Builder(this)
+                                .setMessage("모두 삭제하기를 선택하셨습니다. 완료한 기록까지 모두 지워집니다. 진행하시겠습니까?")
+                                .setPositiveButton("확인", (d2, w2) -> deleteNow(false))
+                                .setNegativeButton("취소", null)
+                                .show();
+                    } else if (w == 1) {
+                        deleteNow(true);
+                    }
+                })
+                .show();
+    }
+
+    private void deleteNow(boolean keepCompleted) {
+        store.deleteRoutine(editing.id, keepCompleted);
+        Toast.makeText(this, "삭제가 완료되었습니다.", Toast.LENGTH_SHORT).show();
+        finish();
     }
 
     private static LocalDate parse(String s, LocalDate fallback) {
@@ -162,7 +181,12 @@ public class RoutineEditActivity extends Activity {
         chipRow.removeAllViews();
         for (Store.Category c : store.categories) {
             final long id = c.id;
-            TextView chip = Ui.pill(this, c.name, id == catId);
+            boolean on = id == catId;
+            TextView chip = Ui.pill(this, c.name, on);
+            chip.setTextColor(on ? Ui.WHITE : c.color);
+            chip.setBackground(on
+                    ? Ui.shape(c.color, dp(20), 0, 0)
+                    : Ui.shape(Ui.WHITE, dp(20), dp(1.5f), 0xFFD6D6D6));
             chip.setOnClickListener(v -> {
                 catId = id;
                 renderChips();

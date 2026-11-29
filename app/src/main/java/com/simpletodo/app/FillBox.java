@@ -3,6 +3,7 @@ package com.simpletodo.app;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RectF;
 import android.view.View;
 
@@ -47,6 +48,20 @@ public class FillBox extends View {
             p.setColor(Ui.BLACK);
             cv.drawRoundRect(box, rad, rad, p);
             cv.restore();
+            if (fraction >= 1f) {
+                // 다 끝낸 날은 흰 체크 표시
+                Path check = new Path();
+                float w = box.width(), h = box.height();
+                check.moveTo(box.left + w * 0.27f, box.top + h * 0.52f);
+                check.lineTo(box.left + w * 0.44f, box.top + h * 0.68f);
+                check.lineTo(box.left + w * 0.74f, box.top + h * 0.35f);
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(Math.max(1.5f * density, w * 0.09f));
+                p.setStrokeCap(Paint.Cap.ROUND);
+                p.setStrokeJoin(Paint.Join.ROUND);
+                p.setColor(Ui.WHITE);
+                cv.drawPath(check, p);
+            }
         } else if (total > 0 && past) {
             p.setStyle(Paint.Style.FILL);
             p.setColor(0xFFE2E2E2);

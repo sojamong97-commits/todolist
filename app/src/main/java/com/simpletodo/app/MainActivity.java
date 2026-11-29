@@ -33,10 +33,10 @@ import java.util.List;
 
 /** 홈: 주간 날짜 줄 + 카테고리별 할 일 */
 public class MainActivity extends Activity {
-    private static final int REQ_MONTH = 1;
-
     private Store store;
     private LocalDate selected;
+    private boolean monthMode;
+    private LocalDate viewMonth;
     private LinearLayout content;
     private long addingCat = -1;
     private String draft = "";
@@ -46,6 +46,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         store = Store.get(this);
         selected = LocalDate.now();
+        viewMonth = selected.withDayOfMonth(1);
 
         LinearLayout root = Ui.screen(this);
         ScrollView scroll = new ScrollView(this);
@@ -68,15 +69,7 @@ public class MainActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         selected = LocalDate.now();
-    }
-
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQ_MONTH && resultCode == RESULT_OK && data != null) {
-            String d = data.getStringExtra("date");
-            if (d != null) selected = LocalDate.parse(d);
-        }
+        viewMonth = selected.withDayOfMonth(1);
     }
 
     @Override
@@ -98,10 +91,12 @@ public class MainActivity extends Activity {
         content.removeAllViews();
         LocalDate today = LocalDate.now();
         buildHeader(today);
-        buildWeekBar();
-        buildWeekStrip(today);
+        buildCalendarBar();
+        if (monthMode) buildMonthGrid(today);
+        else buildWeekStrip(today);
         List<Store.Item> items = store.itemsFor(selected);
         for (Store.Category c : new ArrayList<>(store.categories)) buildSection(c, items);
+        buildFooter();
     }
 
     private void buildHeader(LocalDate today) {
@@ -122,6 +117,7 @@ public class MainActivity extends Activity {
         titles.addView(s);
         titles.setOnClickListener(v -> {
             selected = LocalDate.now();
+            viewMonth = selected.withDayOfMonth(1);
             render();
         });
         row.addView(titles, Ui.weight(1));
@@ -133,30 +129,38 @@ public class MainActivity extends Activity {
         content.addView(row, Ui.lp(Ui.MATCH, Ui.WRAP));
     }
 
-    private void buildWeekBar() {
+    private void buildCalendarBar() {
         LinearLayout row = Ui.hbox(this);
-        row.addView(Ui.text(this, Fmt.weekTitle(selected), 17, true, Ui.BLACK), Ui.weight(1));
+        String title = monthMode
+                ? viewMonth.getYear() + "년 " + viewMonth.getMonthValue() + "월"
+                : selected.getYear() + "년 " + Fmt.weekTitle(selected);
+        TextView t = Ui.text(this, title, 17, true, Ui.BLACK);
+        t.setSingleLine(true);
+        row.addView(t, Ui.weight(1));
 
-        TextView month = Ui.pill(this, "월간", false);
-        month.setOnClickListener(v -> {
-            Intent i = new Intent(this, MonthActivity.class);
-            i.putExtra("date", selected.toString());
-            startActivityForResult(i, REQ_MONTH);
+        TextView mode = Ui.pill(this, monthMode ? "주" : "월", false);
+        mode.setContentDescription(monthMode ? "주간 보기로 바꾸기" : "월간 보기로 바꾸기");
+        mode.setOnClickListener(v -> {
+            monthMode = !monthMode;
+            viewMonth = selected.withDayOfMonth(1);
+            render();
         });
-        row.addView(month, Ui.lp(Ui.WRAP, dp(40)));
+        row.addView(mode, Ui.lp(Ui.WRAP, dp(40)));
 
-        ImageView prev = Ui.circleIcon(this, R.drawable.ic_left, "이전 주");
+        ImageView prev = Ui.circleIcon(this, R.drawable.ic_left, monthMode ? "이전 달" : "이전 주");
         prev.setOnClickListener(v -> {
-            selected = selected.minusWeeks(1);
+            if (monthMode) viewMonth = viewMonth.minusMonths(1);
+            else selected = selected.minusWeeks(1);
             render();
         });
         LinearLayout.LayoutParams pl = Ui.lp(dp(40), dp(40));
         pl.leftMargin = dp(6);
         row.addView(prev, pl);
 
-        ImageView next = Ui.circleIcon(this, R.drawable.ic_right, "다음 주");
+        ImageView next = Ui.circleIcon(this, R.drawable.ic_right, monthMode ? "다음 달" : "다음 주");
         next.setOnClickListener(v -> {
-            selected = selected.plusWeeks(1);
+            if (monthMode) viewMonth = viewMonth.plusMonths(1);
+            else selected = selected.plusWeeks(1);
             render();
         });
         LinearLayout.LayoutParams nl = Ui.lp(dp(40), dp(40));
@@ -164,6 +168,64 @@ public class MainActivity extends Activity {
         row.addView(next, nl);
 
         content.addView(row, Ui.topMargin(this, Ui.MATCH, Ui.WRAP, 20));
+    }
+
+    /** 홈 안에서 펼쳐지는 월 달력 */
+    private void buildMonthGrid(LocalDate today) {
+        LinearLayout wk = Ui.hbox(this);
+        for (int i = 0; i < 7; i++) {
+            TextView t = Ui.text(this, Fmt.weekdayShort(i), 12, false, Ui.GRAY);
+            t.setGravity(Gravity.CENTER);
+            wk.addView(t, Ui.weight(1));
+        }
+        content.addView(wk, Ui.topMargin(this, Ui.MATCH, Ui.WRAP, 12));
+
+        int days = viewMonth.lengthOfMonth();
+        int offset = viewMonth.getDayOfWeek().getValue() - 1;
+        int rows = (int) Math.ceil((offset + days) / 7.0);
+        for (int r = 0; r < rows; r++) {
+            LinearLayout row = Ui.hbox(this);
+            for (int c = 0; c < 7; c++) {
+                int dayNum = r * 7 + c - offset + 1;
+                if (dayNum < 1 || dayNum > days) {
+                    row.addView(new View(this), new LinearLayout.LayoutParams(0, dp(60), 1f));
+                    continue;
+                }
+                final LocalDate day = viewMonth.withDayOfMonth(dayNum);
+                LinearLayout cell = Ui.vbox(this);
+                cell.setGravity(Gravity.CENTER);
+                FillBox box = new FillBox(this);
+                int[] cnt = store.counts(day);
+                box.set(cnt[0], cnt[1], day.isBefore(today));
+                cell.addView(box, Ui.lp(dp(26), dp(26)));
+                TextView num = dateLabel(day, today, 12, 11);
+                cell.addView(num, Ui.topMargin(this, dp(22), dp(22), 4));
+                cell.setContentDescription(Fmt.monthDay(day) + ", " + cnt[1] + "개 중 " + cnt[0] + "개 완료");
+                cell.setOnClickListener(v -> {
+                    selected = day;
+                    addingCat = -1;
+                    render();
+                });
+                Ui.ripple(cell);
+                row.addView(cell, new LinearLayout.LayoutParams(0, dp(60), 1f));
+            }
+            content.addView(row, Ui.lp(Ui.MATCH, Ui.WRAP));
+        }
+    }
+
+    /** 날짜 숫자: 선택한 날은 검은 원, 오늘은 테두리 원 */
+    private TextView dateLabel(LocalDate day, LocalDate today, float sp, float radiusDp) {
+        TextView num = Ui.text(this, String.valueOf(day.getDayOfMonth()), sp, false, Ui.BLACK);
+        num.setGravity(Gravity.CENTER);
+        if (day.equals(selected)) {
+            num.setBackground(Ui.shape(Ui.BLACK, dp(radiusDp), 0, 0));
+            num.setTextColor(Ui.WHITE);
+            num.setTypeface(Typeface.DEFAULT_BOLD);
+        } else if (day.equals(today)) {
+            num.setBackground(Ui.shape(Ui.WHITE, dp(radiusDp), dp(1.5f), Ui.BLACK));
+            num.setTypeface(Typeface.DEFAULT_BOLD);
+        }
+        return num;
     }
 
     private void buildWeekStrip(LocalDate today) {
@@ -182,21 +244,13 @@ public class MainActivity extends Activity {
             box.set(c[0], c[1], day.isBefore(today));
             col.addView(box, Ui.topMargin(this, dp(30), dp(30), 6));
 
-            TextView num = Ui.text(this, String.valueOf(day.getDayOfMonth()), 14, false, Ui.BLACK);
-            num.setGravity(Gravity.CENTER);
-            if (day.equals(selected)) {
-                num.setBackground(Ui.shape(Ui.BLACK, dp(14), 0, 0));
-                num.setTextColor(Ui.WHITE);
-                num.setTypeface(Typeface.DEFAULT_BOLD);
-            } else if (day.equals(today)) {
-                num.setBackground(Ui.shape(Ui.WHITE, dp(14), dp(1.5f), Ui.BLACK));
-                num.setTypeface(Typeface.DEFAULT_BOLD);
-            }
+            TextView num = dateLabel(day, today, 14, 14);
             col.addView(num, Ui.topMargin(this, dp(28), dp(28), 6));
 
             col.setContentDescription(Fmt.monthDay(day) + ", " + c[1] + "개 중 " + c[0] + "개 완료");
             col.setOnClickListener(v -> {
                 selected = day;
+                viewMonth = day.withDayOfMonth(1);
                 addingCat = -1;
                 render();
             });
@@ -212,7 +266,7 @@ public class MainActivity extends Activity {
         LinearLayout chip = Ui.hbox(this);
         chip.setBackground(Ui.shape(Ui.LIGHT, dp(22), 0, 0));
         chip.setPadding(dp(16), 0, dp(6), 0);
-        chip.addView(Ui.text(this, cat.name, 15, true, Ui.BLACK));
+        chip.addView(Ui.text(this, cat.name, 15, true, cat.color));
         ImageView plus = new ImageView(this);
         plus.setImageResource(R.drawable.ic_plus);
         plus.setBackground(Ui.shape(Ui.WHITE, dp(16), 0, 0));
@@ -227,22 +281,20 @@ public class MainActivity extends Activity {
         sec.addView(chip, Ui.lp(Ui.WRAP, dp(44)));
 
         LinearLayout list = Ui.vbox(this);
-        for (Store.Item it : all) if (it.catId == cat.id) list.addView(itemRow(it));
-        for (Store.Routine r : store.manualSuggestions(selected, cat.id)) list.addView(suggestionRow(r));
         if (addingCat == cat.id) list.addView(inputRow(cat.id));
+        for (Store.Item it : all) if (it.catId == cat.id) list.addView(itemRow(it, cat.color));
+        for (Store.Routine r : store.manualSuggestions(selected, cat.id)) list.addView(suggestionRow(r));
         sec.addView(list, Ui.topMargin(this, Ui.MATCH, Ui.WRAP, 4));
 
         content.addView(sec, Ui.topMargin(this, Ui.MATCH, Ui.WRAP, 20));
     }
 
-    private View itemRow(Store.Item it) {
+    private View itemRow(Store.Item it, int color) {
         LinearLayout row = Ui.hbox(this);
         row.setMinimumHeight(dp(44));
 
-        ImageView box = new ImageView(this);
-        box.setImageResource(it.done ? R.drawable.ic_box_done : R.drawable.ic_box_empty);
-        int bp = dp(11);
-        box.setPadding(bp, bp, bp, bp);
+        CheckMark box = new CheckMark(this);
+        box.set(it.done, color);
         box.setContentDescription(it.title + (it.done ? " 완료됨" : " 완료 표시"));
         box.setOnClickListener(v -> toggle(it));
         Ui.rippleBorderless(box);
@@ -278,10 +330,8 @@ public class MainActivity extends Activity {
     private View suggestionRow(Store.Routine r) {
         LinearLayout row = Ui.hbox(this);
         row.setMinimumHeight(dp(44));
-        ImageView box = new ImageView(this);
-        box.setImageResource(R.drawable.ic_box_dashed);
-        int bp = dp(11);
-        box.setPadding(bp, bp, bp, bp);
+        CheckMark box = new CheckMark(this);
+        box.setDashed(true);
         row.addView(box, Ui.lp(dp(44), dp(44)));
         row.addView(Ui.text(this, r.title, 15, false, Ui.MUTED), Ui.weight(1));
         row.addView(Ui.text(this, "탭해서 추가", 12, false, Ui.MUTED));
@@ -298,10 +348,8 @@ public class MainActivity extends Activity {
     private View inputRow(long catId) {
         LinearLayout row = Ui.hbox(this);
         row.setMinimumHeight(dp(48));
-        ImageView box = new ImageView(this);
-        box.setImageResource(R.drawable.ic_box_dashed);
-        int bp = dp(11);
-        box.setPadding(bp, bp, bp, bp);
+        CheckMark box = new CheckMark(this);
+        box.setDashed(true);
         row.addView(box, Ui.lp(dp(44), dp(44)));
 
         EditText et = Ui.input(this, "할 일 입력", 15);
@@ -333,6 +381,41 @@ public class MainActivity extends Activity {
             if (imm != null) imm.showSoftInput(et, InputMethodManager.SHOW_IMPLICIT);
         });
         return row;
+    }
+
+    /** 목록 맨 아래: 점선 + 리스트 메뉴 */
+    private void buildFooter() {
+        View dash = new View(this) {
+            private final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+
+            @Override
+            protected void onDraw(android.graphics.Canvas cv) {
+                p.setColor(0xFFD6D6D6);
+                p.setStrokeWidth(dp(1));
+                float x = 0;
+                float y = getHeight() / 2f;
+                while (x < getWidth()) {
+                    cv.drawLine(x, y, Math.min(x + dp(4), getWidth()), y, p);
+                    x += dp(8);
+                }
+            }
+        };
+        content.addView(dash, Ui.topMargin(this, Ui.MATCH, dp(4), 28));
+
+        LinearLayout row = Ui.hbox(this);
+        row.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        LinearLayout btn = Ui.hbox(this);
+        btn.setPadding(dp(8), 0, dp(4), 0);
+        ImageView ic = new ImageView(this);
+        ic.setImageResource(R.drawable.ic_menu);
+        btn.addView(ic, Ui.lp(dp(18), dp(18)));
+        TextView t = Ui.text(this, "리스트 메뉴", 14, true, Ui.BLACK);
+        t.setPadding(dp(6), 0, 0, 0);
+        btn.addView(t);
+        btn.setOnClickListener(v -> showMenu());
+        Ui.ripple(btn);
+        row.addView(btn, Ui.lp(Ui.WRAP, dp(44)));
+        content.addView(row, Ui.topMargin(this, Ui.MATCH, Ui.WRAP, 8));
     }
 
     // ---------------- 동작 ----------------

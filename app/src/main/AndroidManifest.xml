@@ -22,7 +22,6 @@
             </intent-filter>
         </activity>
 
-        <activity android:name=".MonthActivity" android:exported="false" />
         <activity android:name=".RoutinesActivity" android:exported="false" />
         <activity
             android:name=".RoutineEditActivity"
