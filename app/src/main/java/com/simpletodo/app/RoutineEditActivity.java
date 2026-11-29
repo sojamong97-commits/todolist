@@ -290,6 +290,7 @@ public class RoutineEditActivity extends Activity {
         r.memo = memoInput.getText().toString();
         r.manual = manualSwitch.isChecked();
         store.save();
+        Toast.makeText(this, "루틴이 저장되었습니다", Toast.LENGTH_SHORT).show();
         finish();
     }
 }

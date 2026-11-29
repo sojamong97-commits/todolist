@@ -4,9 +4,7 @@ import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.app.Dialog;
-import android.app.TimePickerDialog;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
@@ -15,6 +13,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Bundle;
 import android.text.Editable;
+import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -39,7 +38,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** 홈: 주간 날짜 줄 + 카테고리별 할 일 */
-public class MainActivity extends Activity {
+public class MainActivity extends Activity implements ItemSheet.Host {
     private Store store;
     private LocalDate selected;
     private boolean monthMode;
@@ -47,6 +46,7 @@ public class MainActivity extends Activity {
     private LinearLayout content;
     private long addingCat = -1;
     private String draft = "";
+    private String editingKey;      // 목록 안에서 이름을 고치는 중인 할 일
 
     // 달력 (주/월 전환 애니메이션용)
     private static final int ROW_DP = 60;
@@ -89,6 +89,12 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        if (editingKey != null) {
+            editingKey = null;
+            hideKeyboard();
+            render();
+            return;
+        }
         if (addingCat != -1) {
             closeInput();
             return;
@@ -377,6 +383,7 @@ public class MainActivity extends Activity {
     }
 
     private View itemRow(Store.Item it, int color) {
+        LinearLayout wrap = Ui.vbox(this);
         LinearLayout row = Ui.hbox(this);
         row.setMinimumHeight(dp(44));
 
@@ -387,31 +394,117 @@ public class MainActivity extends Activity {
         Ui.rippleBorderless(box);
         row.addView(box, Ui.lp(dp(44), dp(44)));
 
+        if (it.key.equals(editingKey)) {
+            // 수정하기: 목록 안에서 바로 고치기
+            EditText et = Ui.input(this, "할 일 입력", 15);
+            et.setBackgroundTintList(ColorStateList.valueOf(color));
+            et.setSingleLine(true);
+            et.setImeOptions(EditorInfo.IME_ACTION_DONE);
+            et.setText(it.title);
+            et.setSelection(it.title.length());
+            et.setOnEditorActionListener((v, actionId, ev) -> {
+                if (ev != null && ev.getAction() != KeyEvent.ACTION_DOWN) return true;
+                String txt = et.getText().toString().trim();
+                editingKey = null;
+                if (!txt.isEmpty() && !txt.equals(it.title)) store.renameItem(it, txt);
+                hideKeyboard();
+                render();
+                return true;
+            });
+            row.addView(et, Ui.weight(1));
+            et.post(() -> {
+                et.requestFocus();
+                InputMethodManager imm = getSystemService(InputMethodManager.class);
+                if (imm != null) imm.showSoftInput(et, InputMethodManager.SHOW_IMPLICIT);
+            });
+            wrap.addView(row, Ui.lp(Ui.MATCH, Ui.WRAP));
+            return wrap;
+        }
+
+        LinearLayout texts = Ui.vbox(this);
         TextView title = Ui.text(this, it.title, 15, false, it.done ? Ui.MUTED : Ui.BLACK);
         if (it.done) title.setPaintFlags(title.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
-        row.addView(title, Ui.weight(1));
+        texts.addView(title);
+        if (!it.memo.isEmpty()) {
+            TextView memo = Ui.text(this, it.memo, 12, false, Ui.GRAY);
+            memo.setSingleLine(true);
+            memo.setEllipsize(TextUtils.TruncateAt.END);
+            texts.addView(memo, Ui.topMargin(this, Ui.WRAP, Ui.WRAP, 1));
+        }
+        texts.setPadding(0, dp(6), 0, dp(6));
+        row.addView(texts, Ui.weight(1));
 
         if (it.time != null && !it.time.isEmpty()) {
             TextView tm = Ui.text(this, it.time, 12, false, Ui.GRAY);
             tm.setPadding(dp(8), 0, 0, 0);
             row.addView(tm);
         }
-        if (it.routine) {
-            ImageView rp = new ImageView(this);
-            rp.setImageResource(R.drawable.ic_repeat);
-            rp.setContentDescription("루틴");
-            LinearLayout.LayoutParams rl = Ui.lp(dp(14), dp(14));
-            rl.leftMargin = dp(8);
-            row.addView(rp, rl);
-        }
+        if (it.remind) row.addView(smallIcon(R.drawable.ic_bell, "알림 켜짐"));
+        if (it.routine) row.addView(smallIcon(R.drawable.ic_repeat, "루틴"));
         row.setPadding(0, 0, dp(4), 0);
-        row.setOnClickListener(v -> itemOptions(it));
+        row.setOnClickListener(v -> openSheet(it));
         row.setOnLongClickListener(v -> {
-            itemOptions(it);
+            openSheet(it);
             return true;
         });
         Ui.ripple(row);
-        return row;
+        wrap.addView(row, Ui.lp(Ui.MATCH, Ui.WRAP));
+
+        // 하위 할 일
+        for (int i = 0; i < it.subs.size(); i++) {
+            final int idx = i;
+            Store.Sub sub = it.subs.get(i);
+            LinearLayout sr = Ui.hbox(this);
+            sr.setPadding(dp(34), 0, 0, 0);
+            CheckMark sc = new CheckMark(this);
+            sc.setSizeDp(16);
+            sc.set(sub.done, color);
+            sr.addView(sc, Ui.lp(dp(32), dp(34)));
+            TextView st = Ui.text(this, sub.title, 13, false, sub.done ? Ui.MUTED : Ui.BLACK);
+            if (sub.done) st.setPaintFlags(st.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
+            sr.addView(st, Ui.weight(1));
+            sr.setContentDescription(sub.title + (sub.done ? " 완료됨" : " 완료 표시"));
+            sr.setOnClickListener(v -> {
+                store.toggleSub(it.key, idx);
+                render();
+            });
+            Ui.ripple(sr);
+            wrap.addView(sr, Ui.lp(Ui.MATCH, Ui.WRAP));
+        }
+        return wrap;
+    }
+
+    private ImageView smallIcon(int res, String desc) {
+        ImageView iv = new ImageView(this);
+        iv.setImageResource(res);
+        iv.setColorFilter(Ui.MUTED);
+        iv.setContentDescription(desc);
+        LinearLayout.LayoutParams l = Ui.lp(dp(14), dp(14));
+        l.leftMargin = dp(8);
+        iv.setLayoutParams(l);
+        return iv;
+    }
+
+    private void openSheet(Store.Item it) {
+        if (addingCat != -1) {
+            addingCat = -1;
+            hideKeyboard();
+            render();
+        }
+        ItemSheet.show(this, it, this);
+    }
+
+    // ItemSheet.Host
+    @Override
+    public void refresh() {
+        render();
+    }
+
+    @Override
+    public void startInlineEdit(String key) {
+        addingCat = -1;
+        editingKey = key;
+        render();
     }
 
     private View suggestionRow(Store.Routine r) {
@@ -510,13 +603,15 @@ public class MainActivity extends Activity {
     // ---------------- 동작 ----------------
 
     private void toggle(Store.Item it) {
-        if (addingCat != -1) hideKeyboard();
+        if (addingCat != -1 || editingKey != null) hideKeyboard();
         addingCat = -1;
+        editingKey = null;
         store.toggle(it.key);
         render();
     }
 
     private void openInput(long catId) {
+        editingKey = null;
         if (addingCat != catId) draft = "";
         addingCat = catId;
         render();
@@ -540,8 +635,8 @@ public class MainActivity extends Activity {
         LinearLayout box = Ui.vbox(this);
         box.setBackground(Ui.shape(Ui.WHITE, dp(26), 0, 0));
         box.setPadding(dp(12), dp(12), dp(12), dp(4));
-        String[] labels = {"카테고리 관리", "루틴 관리", "디데이 관리"};
-        Class<?>[] targets = {CategoriesActivity.class, RoutinesActivity.class, DdayActivity.class};
+        String[] labels = {"카테고리 관리", "루틴 관리", "디데이 관리", "보관함"};
+        Class<?>[] targets = {CategoriesActivity.class, RoutinesActivity.class, DdayActivity.class, ArchiveActivity.class};
         for (int i = 0; i < labels.length; i++) {
             final Class<?> target = targets[i];
             TextView b = Ui.text(this, labels[i], 16, false, Ui.BLACK);
@@ -569,96 +664,5 @@ public class MainActivity extends Activity {
         }
         d.show();
         if (w != null) w.setLayout(dp(240), Ui.WRAP);
-    }
-
-    private void itemOptions(Store.Item it) {
-        List<String> labels = new ArrayList<>();
-        List<Runnable> acts = new ArrayList<>();
-        if (it.routine) {
-            labels.add("루틴 수정");
-            acts.add(() -> {
-                Intent i = new Intent(this, RoutineEditActivity.class);
-                i.putExtra("id", it.refId);
-                startActivity(i);
-            });
-            labels.add("이 날만 건너뛰기");
-            acts.add(() -> {
-                store.skipRoutine(it.refId, selected);
-                render();
-            });
-        } else {
-            Store.Todo t = store.todo(it.refId);
-            if (t == null) return;
-            labels.add("이름 수정");
-            acts.add(() -> editTitle(t));
-            labels.add(t.time.isEmpty() ? "시간 설정" : "시간 변경");
-            acts.add(() -> pickTime(t));
-            if (!t.time.isEmpty()) {
-                labels.add("시간 지우기");
-                acts.add(() -> {
-                    t.time = "";
-                    store.save();
-                    render();
-                });
-            }
-            labels.add("내일로 미루기");
-            acts.add(() -> {
-                t.date = LocalDate.parse(t.date).plusDays(1).toString();
-                t.done = false;
-                store.save();
-                render();
-            });
-            labels.add("삭제");
-            acts.add(() -> new AlertDialog.Builder(this)
-                    .setMessage("'" + t.title + "'을(를) 삭제할까요?")
-                    .setPositiveButton("삭제", (dlg, w) -> {
-                        store.deleteTodo(t.id);
-                        render();
-                    })
-                    .setNegativeButton("취소", null)
-                    .show());
-        }
-        new AlertDialog.Builder(this)
-                .setTitle(it.title)
-                .setItems(labels.toArray(new String[0]), (dlg, w) -> acts.get(w).run())
-                .show();
-    }
-
-    private void editTitle(Store.Todo t) {
-        EditText et = Ui.input(this, "할 일", 16);
-        et.setText(t.title);
-        et.setSelection(t.title.length());
-        FrameLayout wrap = new FrameLayout(this);
-        wrap.setPadding(dp(22), dp(8), dp(22), 0);
-        wrap.addView(et);
-        new AlertDialog.Builder(this)
-                .setTitle("할 일 수정")
-                .setView(wrap)
-                .setPositiveButton("확인", (d, w) -> {
-                    String s = et.getText().toString().trim();
-                    if (!s.isEmpty()) {
-                        t.title = s;
-                        store.save();
-                        render();
-                    }
-                })
-                .setNegativeButton("취소", null)
-                .show();
-    }
-
-    private void pickTime(Store.Todo t) {
-        int h = 9, m = 0;
-        if (!t.time.isEmpty()) {
-            try {
-                h = Integer.parseInt(t.time.substring(0, 2));
-                m = Integer.parseInt(t.time.substring(3, 5));
-            } catch (Exception ignored) {
-            }
-        }
-        new TimePickerDialog(this, (tp, hh, mm) -> {
-            t.time = Fmt.time(hh, mm);
-            store.save();
-            render();
-        }, h, m, true).show();
     }
 }

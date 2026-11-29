@@ -11,7 +11,9 @@ import java.nio.file.Files;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.List;
 import java.util.Set;
 
@@ -61,6 +63,29 @@ public final class Store {
         public String date;
     }
 
+    /** 하위 할 일 */
+    public static final class Sub {
+        public String title;
+        public boolean done;
+    }
+
+    /**
+     * 할 일 하나에 붙는 부가 정보 (할 일·루틴 하루치 공통, key로 연결).
+     * 루틴 하루치는 이름·시간도 그날만 따로 바꿀 수 있다.
+     */
+    public static final class Extra {
+        public String title = "";   // 루틴 하루치 이름 변경 (빈 문자열이면 루틴 이름)
+        public String time;         // 루틴 하루치 시간 변경 (null이면 루틴 시간)
+        public boolean remind;      // 시간 알림
+        public String memo = "";
+        public int spent;           // 타이머 누적 초
+        public final List<Sub> subs = new ArrayList<>();
+
+        boolean isEmpty() {
+            return title.isEmpty() && time == null && !remind && memo.isEmpty() && spent == 0 && subs.isEmpty();
+        }
+    }
+
     /** 특정 날짜에 보여줄 항목 (할 일 또는 그날의 루틴) */
     public static final class Item {
         public String key;     // "t:<id>" 또는 "r:<routineId>|<date>"
@@ -70,6 +95,11 @@ public final class Store {
         public boolean done;
         public boolean routine;
         public long refId;
+        public String date = "";
+        public boolean remind;
+        public String memo = "";
+        public int spent;
+        public List<Sub> subs = new ArrayList<>();
     }
 
     private static Store instance;
@@ -85,6 +115,7 @@ public final class Store {
     public final Set<String> routineDone = new HashSet<>();
     public final Set<String> routineAdded = new HashSet<>();
     public final Set<String> routineSkipped = new HashSet<>();
+    public final Map<String, Extra> extras = new HashMap<>();
 
     public static synchronized Store get(Context c) {
         if (instance == null) instance = new Store(c.getApplicationContext());
@@ -170,6 +201,29 @@ public final class Store {
             readSet(o.optJSONArray("routineDone"), routineDone);
             readSet(o.optJSONArray("routineAdded"), routineAdded);
             readSet(o.optJSONArray("routineSkipped"), routineSkipped);
+            JSONObject ex = o.optJSONObject("extras");
+            if (ex != null) {
+                JSONArray names = ex.names();
+                if (names != null) for (int i = 0; i < names.length(); i++) {
+                    String key = names.getString(i);
+                    JSONObject j = ex.getJSONObject(key);
+                    Extra e = new Extra();
+                    e.title = j.optString("title", "");
+                    e.time = j.has("time") ? j.optString("time", "") : null;
+                    e.remind = j.optBoolean("remind", false);
+                    e.memo = j.optString("memo", "");
+                    e.spent = j.optInt("spent", 0);
+                    JSONArray subs = j.optJSONArray("subs");
+                    if (subs != null) for (int k = 0; k < subs.length(); k++) {
+                        JSONObject sj = subs.getJSONObject(k);
+                        Sub sub = new Sub();
+                        sub.title = sj.optString("t", "");
+                        sub.done = sj.optBoolean("d", false);
+                        e.subs.add(sub);
+                    }
+                    extras.put(key, e);
+                }
+            }
             if (categories.isEmpty()) seed();
         } catch (Exception e) {
             categories.clear();
@@ -237,6 +291,27 @@ public final class Store {
             o.put("routineDone", new JSONArray(routineDone));
             o.put("routineAdded", new JSONArray(routineAdded));
             o.put("routineSkipped", new JSONArray(routineSkipped));
+            JSONObject ex = new JSONObject();
+            for (Map.Entry<String, Extra> en : extras.entrySet()) {
+                Extra e = en.getValue();
+                if (e.isEmpty()) continue;
+                JSONObject j = new JSONObject();
+                j.put("title", e.title);
+                if (e.time != null) j.put("time", e.time);
+                j.put("remind", e.remind);
+                j.put("memo", e.memo);
+                j.put("spent", e.spent);
+                JSONArray subs = new JSONArray();
+                for (Sub sub : e.subs) {
+                    JSONObject sj = new JSONObject();
+                    sj.put("t", sub.title);
+                    sj.put("d", sub.done);
+                    subs.put(sj);
+                }
+                j.put("subs", subs);
+                ex.put(en.getKey(), j);
+            }
+            o.put("extras", ex);
 
             File tmp = new File(file.getPath() + ".tmp");
             Files.write(tmp.toPath(), o.toString().getBytes(StandardCharsets.UTF_8));
@@ -246,6 +321,7 @@ public final class Store {
         } catch (Exception ignored) {
         }
         Widgets.updateAll(app);
+        Reminders.reschedule(app);
     }
 
     public synchronized long newId() {
@@ -281,6 +357,13 @@ public final class Store {
             it.done = routineDone.contains(k);
             it.routine = true;
             it.refId = r.id;
+            it.date = ds;
+            Extra e = extras.get(it.key);
+            if (e != null) {
+                if (!e.title.isEmpty()) it.title = e.title;
+                if (e.time != null) it.time = e.time;
+            }
+            applyExtra(it);
             out.add(it);
         }
         for (Todo t : todos) {
@@ -293,10 +376,28 @@ public final class Store {
             it.done = t.done;
             it.routine = false;
             it.refId = t.id;
+            it.date = ds;
+            applyExtra(it);
             out.add(it);
         }
         // 시간이 있는 항목은 시간순, 없는 항목은 뒤에 추가한 순서대로
         Collections.sort(out, (x, y) -> sortKey(x).compareTo(sortKey(y)));
+        return out;
+    }
+
+    private void applyExtra(Item it) {
+        Extra e = extras.get(it.key);
+        if (e == null) return;
+        it.remind = e.remind;
+        it.memo = e.memo;
+        it.spent = e.spent;
+        it.subs = new ArrayList<>(e.subs);
+    }
+
+    /** 보관함: 날짜가 없는 할 일 */
+    public synchronized List<Todo> archived() {
+        List<Todo> out = new ArrayList<>();
+        for (Todo t : todos) if (t.date == null || t.date.isEmpty()) out.add(t);
         return out;
     }
 
@@ -421,6 +522,101 @@ public final class Store {
     public synchronized void deleteTodo(long id) {
         Todo t = todo(id);
         if (t != null) todos.remove(t);
+        extras.remove("t:" + id);
+        save();
+    }
+
+    /** 부가 정보 (없으면 새로 만듦) */
+    public synchronized Extra extra(String key) {
+        Extra e = extras.get(key);
+        if (e == null) {
+            e = new Extra();
+            extras.put(key, e);
+        }
+        return e;
+    }
+
+    private static String routineDayKey(Item it) {
+        return it.key.substring(2); // "<routineId>|<date>"
+    }
+
+    /**
+     * 할 일을 다른 날로 옮기기. date가 null이면 보관함(날짜 없음)으로.
+     * 루틴 하루치는 그날을 건너뛰고 같은 내용의 일반 할 일을 만든다.
+     */
+    public synchronized void moveItem(Item it, LocalDate to) {
+        String target = to == null ? "" : to.toString();
+        if (!it.routine) {
+            Todo t = todo(it.refId);
+            if (t != null) {
+                t.date = target;
+                t.done = false;
+            }
+        } else {
+            Todo t = new Todo();
+            t.id = newId();
+            t.catId = it.catId;
+            t.title = it.title;
+            t.time = it.time == null ? "" : it.time;
+            t.date = target;
+            todos.add(t);
+            Extra old = extras.remove(it.key);
+            if (old != null) {
+                old.title = "";
+                old.time = null;
+                extras.put("t:" + t.id, old);
+            }
+            String k = routineDayKey(it);
+            routineSkipped.add(k);
+            routineAdded.remove(k);
+            routineDone.remove(k);
+        }
+        save();
+    }
+
+    public synchronized void renameItem(Item it, String title) {
+        if (!it.routine) {
+            Todo t = todo(it.refId);
+            if (t != null) t.title = title;
+        } else {
+            Routine r = routine(it.refId);
+            extra(it.key).title = (r != null && r.title.equals(title)) ? "" : title;
+        }
+        save();
+    }
+
+    /** 시간 설정 (time 빈 문자열이면 시간 없음). remind면 그 시간에 알림 */
+    public synchronized void setTime(Item it, String time, boolean remind) {
+        if (!it.routine) {
+            Todo t = todo(it.refId);
+            if (t != null) t.time = time;
+        } else {
+            extra(it.key).time = time;
+        }
+        extra(it.key).remind = remind && !time.isEmpty();
+        save();
+    }
+
+    /** 홈에서 삭제: 할 일은 삭제, 루틴은 그날만 건너뛰기 */
+    public synchronized void deleteItem(Item it) {
+        if (!it.routine) {
+            deleteTodo(it.refId);
+        } else {
+            extras.remove(it.key);
+            LocalDate d = LocalDate.parse(it.date);
+            skipRoutine(it.refId, d);
+        }
+    }
+
+    public synchronized void toggleSub(String key, int index) {
+        Extra e = extra(key);
+        if (index >= 0 && index < e.subs.size()) e.subs.get(index).done = !e.subs.get(index).done;
+        save();
+    }
+
+    public synchronized void addSpent(String key, int seconds) {
+        if (seconds <= 0) return;
+        extra(key).spent += seconds;
         save();
     }
 
@@ -454,10 +650,21 @@ public final class Store {
                 t.date = k.substring(pre.length());
                 t.time = r.time;
                 t.done = true;
+                Extra e = extras.remove("r:" + k);
+                if (e != null) {
+                    if (!e.title.isEmpty()) t.title = e.title;
+                    if (e.time != null) t.time = e.time;
+                    e.title = "";
+                    e.time = null;
+                    e.remind = false;
+                    extras.put("t:" + t.id, e);
+                }
                 todos.add(t);
             }
         }
         if (r != null) routines.remove(r);
+        String rkey = "r:" + id + "|";
+        extras.keySet().removeIf(s -> s.startsWith(rkey));
         String prefix = id + "|";
         routineDone.removeIf(s -> s.startsWith(prefix));
         routineAdded.removeIf(s -> s.startsWith(prefix));
@@ -469,6 +676,7 @@ public final class Store {
         Category c = category(id);
         if (c == null || categories.size() <= 1) return;
         categories.remove(c);
+        for (Todo t : todos) if (t.catId == id) extras.remove("t:" + t.id);
         todos.removeIf(t -> t.catId == id);
         List<Long> gone = new ArrayList<>();
         for (Routine r : routines) if (r.catId == id) gone.add(r.id);
@@ -479,6 +687,8 @@ public final class Store {
             routineDone.removeIf(s -> s.startsWith(prefix));
             routineAdded.removeIf(s -> s.startsWith(prefix));
             routineSkipped.removeIf(s -> s.startsWith(prefix));
+            String rkey = "r:" + prefix;
+            extras.keySet().removeIf(s -> s.startsWith(rkey));
         }
         save();
     }

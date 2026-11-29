@@ -12,6 +12,7 @@ public class CheckMark extends View {
     private boolean done;
     private boolean dashed;
     private int color = Ui.BLACK;
+    private float sizeDp = 22f;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rect = new RectF();
     private final Path path = new Path();
@@ -26,6 +27,11 @@ public class CheckMark extends View {
         invalidate();
     }
 
+    public void setSizeDp(float dp) {
+        sizeDp = dp;
+        invalidate();
+    }
+
     /** 입력 중이거나 '탭해서 추가'용 흐린 상자 */
     public void setDashed(boolean dashed) {
         this.dashed = dashed;
@@ -35,17 +41,17 @@ public class CheckMark extends View {
     @Override
     protected void onDraw(Canvas cv) {
         float d = getResources().getDisplayMetrics().density;
-        float size = 22 * d;
+        float size = sizeDp * d;
         float cx = getWidth() / 2f;
         float cy = getHeight() / 2f;
         rect.set(cx - size / 2, cy - size / 2, cx + size / 2, cy + size / 2);
-        float r = 6 * d;
+        float r = size * 0.27f;
         if (done) {
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(color);
             cv.drawRoundRect(rect, r, r, paint);
             paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(2.4f * d);
+            paint.setStrokeWidth(size * 0.11f);
             paint.setStrokeCap(Paint.Cap.ROUND);
             paint.setStrokeJoin(Paint.Join.ROUND);
             paint.setColor(Ui.WHITE);
